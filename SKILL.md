@@ -1,6 +1,6 @@
 ---
 name: flask-web-template
-version: "1.0"
+version: "1.1"
 homepage: https://github.com/LeonHsu0524/flask-web-template
 description: >
   Knowledge skill for the Flask Web-Server Template — a reusable, config-driven
@@ -52,6 +52,7 @@ tests/        # pytest, phased by marker: smoke / health / api / integration
 migrations/   # Flask-Migrate (Alembic), multi-db
 .env.example  # copy to .env; every setting documented
 requirements.txt, Dockerfile, docker-compose.yml, nginx.conf, Jenkinsfile
+TUTORIAL.md   # per-feature-type recipes for extending the template
 PROJECT_GUIDE.docx  # long-form function-by-function guide (English + zh-TW)
 ```
 
@@ -85,7 +86,8 @@ Pick the profile with `APP_ENV` = `development` | `production` | `testing`.
 **Core:** `SECRET_KEY`, `PORT` (5000), `TIMEZONE` (Asia/Taipei).
 **Database:** `DATABASE_URL` (default `sqlite:///data.db`), `USER_DATABASE_URL`
 (`sqlite:///user.db`) — accounts live in a separate bind. `DATABASE_FILE`,
-`BACKUP_DIR`, `RETENTION_DAYS` for daily backups.
+`USER_DATABASE_FILE`, `BACKUP_DIR`, `RETENTION_DAYS` — the daily backup copies
+both SQLite files.
 **Session/proxy:** `SESSION_COOKIE_HTTPONLY/SAMESITE/SECURE`,
 `PERMANENT_SESSION_LIFETIME`, `TRUST_PROXY` (on in production → ProxyFix honors
 nginx `X-Forwarded-*`).
@@ -132,21 +134,22 @@ Generic JSON + the `kind` label are what keep the template domain-agnostic.
 
 ## 4. Routes (all on Blueprint `main`)
 
-**Register:** `POST /api/register` (JSON), `POST /register` (minimal JSON),
+**Register:** `POST /api/register` (JSON; csrf-exempt, rate-limited),
 `GET/POST /web_register` (form).
 **Login/session/token:** `POST /login` (JSON → Bearer token), `GET /login` +
 `POST /web_login` (form session), `GET /logout`.
 **Password:** `GET/POST /forgot_password`, `GET/POST /reset_password/<token>`,
 `GET/POST /change_password` (login required).
-**Profile:** `POST /api/update_profile`.
+**Profile:** `POST /api/update_profile` (Bearer token; updates only the token
+holder's own name/email/phone — `linked_userid` stays admin-only).
 **Payment/ECPay:** `GET /pay_vip`, `POST /payment/notify` (server callback,
 activates VIP), `POST /payment/result`.
 **VIP admin:** `POST /admin/set_vip`, `POST /admin/reset_vip`.
 **Account management (admin):** `GET /admin/accounts`, `POST /admin/create_account`,
 `POST /admin/edit_account`, `POST /admin/update_binding`, `POST /admin/delete_account`.
 **Per-person data:** `GET /` (→ /users), `GET /users` (paginated, role-filtered),
-`GET /user_data/<user_id>/<name>`, `POST /delete_user/<user_id>/<name>`,
-`GET /personal`.
+`GET /user_data/<user_id>/<name>` and `POST /delete_user/<user_id>/<name>`
+(owner or admin only, via `can_access_person()`), `GET /personal`.
 **Trusted ingestion API:** `POST /save`, `GET /log` (API key or Bearer; can write
 any identity — for back-ends you control).
 **Self-service account API:** `POST /api/v1/auth/register`, `POST /api/v1/auth/login`,
@@ -159,7 +162,8 @@ any identity — for back-ends you control).
   for trusted machine callers on `/save` & `/log`.
 - `bearer_user_required` — a Bearer token tied to ONE account (verifies a
   password-stamp, so changing the password revokes old tokens); sets `g.api_user`.
-  Used by `/api/v1/me*`. A shared API key is **not** accepted here.
+  Used by `/api/v1/me*` and `/api/update_profile`. A shared API key is **not**
+  accepted here.
 
 ---
 
@@ -176,7 +180,9 @@ any identity — for back-ends you control).
 5. **Account management** — role-gated CRUD; only a superadmin may touch admin/super
    accounts; you cannot delete yourself.
 6. **Per-person data sorting** — `/users` lists people (role-filtered, paginated);
-   `/user_data/<id>/<name>` shows one person's records as generic JSON.
+   `/user_data/<id>/<name>` shows one person's records as generic JSON. The detail
+   and delete pages enforce the same rule as the listing: admins reach anyone, a
+   plain user only their own person.
 7. **Protected external API** — `/save` (upsert person + append generic record) and
    `/log`, behind `api_key_required`.
 
@@ -271,6 +277,8 @@ with `10200074 找不到加密金鑰` (encryption key not found). Fix = align th
 ---
 
 ## 9. Add a feature the template's way
+
+(The template repo's `TUTORIAL.md` has fuller per-feature-type recipes.)
 
 - **New stored field, no schema change:** put it in the generic JSON (`UserData.data`
   or `UserInfo.meta`). The `/save` API already routes unknown `userInfo` keys to `meta`.
